@@ -3410,6 +3410,35 @@ async def _kirim_alert_stok(context, saran, judul, mirror=True):
             logger.exception("gagal mirror alert stok")
 
 
+async def _auto_po_menipis(context, saran):
+    """Barang yang udah nyentuh batas min (menipis/habis), punya supplier & jumlah order,
+    dan belum ada PO yang jalan -> PO otomatis ke supplier-nya, PDF langsung dikirim ke Telegram owner.
+    Balikin set kode barang yang udah dibikinin PO."""
+    import asyncio
+    pesanan = [(i["code"], i["qty_order"]) for i in saran
+               if i["status"] in ("habis", "menipis") and i["qty_order"] > 0 and i["supplier"] and not i["po_jalan"]]
+    if not pesanan:
+        return set()
+    try:
+        hasil, gagal = await asyncio.to_thread(_sheets().buat_po_barang, pesanan)
+    except Exception:
+        logger.exception("gagal bikin PO otomatis stok menipis")
+        return set()
+    kode_po = {str(q[0]).upper() for q in pesanan}
+    for h in hasil:
+        teks = (f"🤖 PO otomatis: {h['no_po']} → {h['supplier']} ({rupiah(h['total'])})\n"
+                "Stok udah nyentuh batas min, PO-nya langsung dibikin. PDF-nya di bawah ini.")
+        for chat_id in list(dict.fromkeys(c for c in config.OWNER_TELEGRAM_IDS if c)):
+            try:
+                await context.bot.send_message(chat_id=chat_id, text=teks)
+            except Exception:
+                logger.exception("gagal kirim notif PO otomatis ke %s", chat_id)
+        await _kirim_po_otomatis(context.bot, h)
+    if gagal:
+        logger.warning("PO otomatis stok gagal untuk: %s", gagal)
+    return kode_po
+
+
 async def _cek_stok_setelah_order(context, codes):
     """Abis invoice dibuat: kalau ada barangnya yang jadi menipis/habis -> langsung kabarin
     (1 barang maks 1x sehari biar gak spam)."""
@@ -3426,7 +3455,10 @@ async def _cek_stok_setelah_order(context, codes):
             return
         for i in baru:
             sudah.add((i["code"].upper(), hari))
-        await _kirim_alert_stok(context, baru, "⚠️ STOK DIKIT abis order barusan:")
+        dibuat = await _auto_po_menipis(context, baru)
+        baru = [i for i in baru if str(i["code"]).upper() not in dibuat]
+        if baru:
+            await _kirim_alert_stok(context, baru, "⚠️ STOK DIKIT abis order barusan:")
     except Exception:
         logger.exception("gagal cek stok setelah order")
 
@@ -3460,6 +3492,9 @@ async def stok_job(context: ContextTypes.DEFAULT_TYPE):
         saran = sheets.saran_order()
         rid = sheets.add_reminder("stok", ref, "Cek Stok", 0, now.date(), "Alert stok harian")
         sheets.update_reminder(rid, Status="Selesai")
+        if saran:
+            dibuat = await _auto_po_menipis(context, saran)
+            saran = [i for i in saran if str(i["code"]).upper() not in dibuat]
         if saran:
             await _kirim_alert_stok(context, saran, "📦 STOK MENIPIS — waktunya order:")
     except Exception:

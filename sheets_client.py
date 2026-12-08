@@ -1707,6 +1707,45 @@ class SheetsClient:
             pass
         return len(data)
 
+    # ---------------- PRICE LIST (dashboard) ----------------
+
+    def get_pricelist_dash(self):
+        """Semua barang di PriceList buat tab Price List di dashboard."""
+        out = []
+        for r in self.get_price_list():
+            code = str(r.get("Item_Code", "")).strip()
+            if not code:
+                continue
+            out.append({"code": code, "nama": str(r.get("Nama", "")), "deskripsi": str(r.get("Deskripsi", "")),
+                        "kategori": str(r.get("Kategori", "")), "satuan": str(r.get("Satuan", "")),
+                        "jual": str(r.get("Harga_Jual", "") or ""), "beli": str(r.get("Harga_Beli", "") or ""),
+                        "supplier": str(r.get("Supplier", "") or ""), "stok_min": str(r.get("Stok_Min", "") or ""),
+                        "qty_order": str(r.get("Qty_Order", "") or "")})
+        return out
+
+    def set_pricelist_field(self, code, field, value):
+        """Ubah SATU kolom (Harga_Jual / Harga_Beli / Supplier / Stok_Min / Qty_Order) di 1 barang."""
+        if field not in ("Harga_Jual", "Harga_Beli", "Supplier", "Stok_Min", "Qty_Order"):
+            return False
+        if field == "Supplier":
+            value = self.nama_supplier_baku(value)
+        ws = self._ws(config.SHEET_PRICELIST)
+        h = ws.row_values(1)
+        if "Item_Code" not in h or field not in h:
+            return False
+        c_code, c_f = h.index("Item_Code"), h.index(field)
+        target = str(code).strip().upper()
+        for i, row in enumerate(ws.get_all_values()[1:], start=2):
+            if len(row) > c_code and row[c_code].strip().upper() == target:
+                ws.update_cell(i, c_f + 1, value)
+                if field == "Supplier":
+                    try:
+                        self.add_supplier_if_new(value)
+                    except Exception:
+                        pass
+                return True
+        return False
+
     # ---------------- STAFF GUDANG ----------------
 
     @staticmethod

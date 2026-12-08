@@ -560,6 +560,42 @@ def add_stok_routes(app, sheets_getter, notify=None):
         ok = await asyncio.to_thread(sheets_getter().set_stok_owner, str(body.get("code", "")), qty)
         return web.json_response({"ok": ok})
 
+    async def pricelist(request):
+        if not await _link(request, ("@owner",)):
+            return web.json_response({"ok": False}, status=404)
+        return web.json_response({"ok": True, "items": await asyncio.to_thread(sheets_getter().get_pricelist_dash)})
+
+    async def setharga(request):
+        if not await _link(request, ("@owner",)):
+            return web.json_response({"ok": False}, status=404)
+        body = await request.json()
+        field = str(body.get("field", ""))
+        code = str(body.get("code", ""))[:40]
+        raw = str(body.get("value", "")).strip()[:60]
+        if field == "Supplier":
+            if not raw:
+                return web.json_response({"ok": False, "error": "Supplier kosong"}, status=400)
+            value = raw
+        elif field in ("Harga_Jual", "Harga_Beli", "Stok_Min", "Qty_Order"):
+            import re as _re
+            s = raw.replace(" ", "")
+            if raw == "":
+                value = ""
+            else:
+                if _re.fullmatch(r"\d{1,3}(\.\d{3})+", s):      # 1.000 = seribu
+                    s = s.replace(".", "")
+                try:
+                    q = float(s.replace(",", "."))
+                except ValueError:
+                    return web.json_response({"ok": False, "error": "Angka salah"}, status=400)
+                if q < 0 or q > 1_000_000_000:
+                    return web.json_response({"ok": False, "error": "Angka salah"}, status=400)
+                value = str(int(q)) if q == int(q) else str(q)
+        else:
+            return web.json_response({"ok": False, "error": "Kolom gak dikenal"}, status=400)
+        ok = await asyncio.to_thread(sheets_getter().set_pricelist_field, code, field, value)
+        return web.json_response({"ok": bool(ok), "error": "" if ok else "Barang gak ketemu"})
+
     async def jadihitung(request):
         if not await _link(request, ("@owner",)):
             return web.json_response({"ok": False}, status=404)
@@ -643,6 +679,8 @@ def add_stok_routes(app, sheets_getter, notify=None):
     app.router.add_post("/dashboard/{token}/setsupplier", setsupplier)
     app.router.add_get("/dashboard/{token}/suppliers", suppliers)
     app.router.add_post("/dashboard/{token}/setstok", setstok)
+    app.router.add_get("/dashboard/{token}/pricelist", pricelist)
+    app.router.add_post("/dashboard/{token}/setharga", setharga)
     app.router.add_post("/dashboard/{token}/jadihitung", jadihitung)
     app.router.add_post("/dashboard/{token}/popermintaan", po_permintaan)
     app.router.add_post("/dashboard/{token}/tutuppo", tutup_po)

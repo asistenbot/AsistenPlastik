@@ -1347,7 +1347,7 @@ async def _do_edit_order(update, context, target, text):
     if target and target.upper().startswith(config.INVOICE_PREFIX):
         no_invoice = target
     elif target:
-        no_invoice = await _pilih_invoice(update, target, "epick", "Pilih yang mau diedit:")
+        no_invoice = await _pilih_invoice(update, target, "epick", "Pilih yang mau diedit:", auto_pending=True)
         if not no_invoice:
             context.user_data["edit_text"] = text
             return
@@ -1512,10 +1512,11 @@ async def _do_edit_order(update, context, target, text):
     await _send_text(update, "\n".join(lines), reply_markup=kb)
 
 
-async def _pilih_invoice(update, key, prefix, judul, hanya_pending=False):
+async def _pilih_invoice(update, key, prefix, judul, hanya_pending=False, auto_pending=False):
     """Resolusi invoice dari nama customer. Balikin no_invoice kalau pasti
     (cuma 1), None kalau gak ada / lagi nampilin pilihan tombol (callback
-    `<prefix>:<inv>`)."""
+    `<prefix>:<inv>`). auto_pending: kalau cuma ada 1 invoice yang belum lunas,
+    langsung pake itu tanpa nanya."""
     invs = _sheets().find_customer_invoices(key)
     if hanya_pending:
         invs = [d for d in invs if d["status"] != "Lunas"]
@@ -1524,6 +1525,14 @@ async def _pilih_invoice(update, key, prefix, judul, hanya_pending=False):
         return None
     if len(invs) == 1:
         return invs[0]["no_invoice"]
+    if auto_pending:
+        belum = [d for d in invs if d["status"] != "Lunas"]
+        if len(belum) == 1:
+            await update.effective_message.reply_text(
+                f"Pake {belum[0]['no_invoice']} (yang belum lunas). "
+                "Kalau yang mau diedit invoice lain, sebut nomornya di pesan."
+            )
+            return belum[0]["no_invoice"]
     rows = []
     for d in invs:
         icon = "✅" if d["status"] == "Lunas" else "⏳"

@@ -596,6 +596,65 @@ def add_stok_routes(app, sheets_getter, notify=None):
         ok = await asyncio.to_thread(sheets_getter().set_pricelist_field, code, field, value)
         return web.json_response({"ok": bool(ok), "error": "" if ok else "Barang gak ketemu"})
 
+    async def items_inv(request):
+        if not await _link(request, ("@owner",)):
+            return web.json_response({"ok": False}, status=404)
+        inv = str(request.query.get("inv", "")).strip()[:40]
+        rows = await asyncio.to_thread(sheets_getter().get_order_items, inv)
+        if not rows:
+            return web.json_response({"ok": False, "error": "Invoice gak ketemu"}, status=404)
+
+        def n(v):
+            try:
+                return float(str(v).replace(",", "."))
+            except (TypeError, ValueError):
+                return 0.0
+        return web.json_response({"ok": True, "status": str(rows[0].get("Status", "")),
+                                  "items": [{"code": str(r.get("Item_Code", "")), "nama": str(r.get("Nama_Item", "")),
+                                             "satuan": str(r.get("Satuan", "")), "qty": n(r.get("Qty")),
+                                             "harga": n(r.get("Harga_Satuan"))} for r in rows]})
+
+    async def edit_item(request):
+        if not await _link(request, ("@owner",)):
+            return web.json_response({"ok": False}, status=404)
+        body = await request.json()
+        inv = str(body.get("invoice", "")).strip()[:40]
+        sheets = sheets_getter()
+        rows = await asyncio.to_thread(sheets.get_order_items, inv)
+        if not rows:
+            return web.json_response({"ok": False, "error": "Invoice gak ketemu"}, status=404)
+        st = str(rows[0].get("Status", ""))
+        if st == "Lunas":
+            return web.json_response({"ok": False, "error": "Invoice udah LUNAS. Batal lunas dulu baru bisa diedit."}, status=400)
+        if st == "Batal":
+            return web.json_response({"ok": False, "error": "Invoice ini udah dibatalin."}, status=400)
+        codes = [str(r.get("Item_Code", "")).strip().upper() for r in rows]
+        lama = {str(r.get("Item_Code", "")).strip().upper(): r for r in rows}
+        ubah = []
+        for it in (body.get("items") or [])[:100]:
+            code = str(it.get("code", "")).strip().upper()
+            if code not in lama:
+                continue
+            try:
+                q, h = float(it.get("qty")), float(it.get("harga"))
+            except (TypeError, ValueError):
+                return web.json_response({"ok": False, "error": "Angka qty/harga salah"}, status=400)
+            if q <= 0 or h < 0:
+                return web.json_response({"ok": False, "error": "Qty harus lebih dari 0. Buat hapus barang, pakai Telegram."}, status=400)
+            r = lama[code]
+            try:
+                q0, h0 = float(str(r.get("Qty")).replace(",", ".")), float(str(r.get("Harga_Satuan")).replace(",", "."))
+            except (TypeError, ValueError):
+                q0 = h0 = None
+            if q0 == q and h0 == h:
+                continue
+            if codes.count(code) > 1:
+                return web.json_response({"ok": False, "error": f"{code} ada 2 baris di invoice ini, edit lewat Telegram aja."}, status=400)
+            ubah.append((code, None if q0 == q else q, None if h0 == h else h))
+        for code, q, h in ubah:
+            await asyncio.to_thread(sheets.edit_order_item_qty, inv, code, q, h)
+        return web.json_response({"ok": True, "n": len(ubah)})
+
     async def jadihitung(request):
         if not await _link(request, ("@owner",)):
             return web.json_response({"ok": False}, status=404)
@@ -691,6 +750,8 @@ def add_stok_routes(app, sheets_getter, notify=None):
     app.router.add_get("/dashboard/{token}/catatan", catatan_inv)
     app.router.add_post("/dashboard/{token}/catatan", catatan_inv)
     app.router.add_post("/dashboard/{token}/tglkirim", tgl_kirim)
+    app.router.add_get("/dashboard/{token}/itemsinv", items_inv)
+    app.router.add_post("/dashboard/{token}/edititem", edit_item)
     app.router.add_get("/dashboard/{token}/surattagihan", surat_tagihan)
     app.router.add_post("/dashboard/{token}/customer", simpan_cust)
     app.router.add_post("/dashboard/{token}/bayarkomisi", bayar_komisi)
